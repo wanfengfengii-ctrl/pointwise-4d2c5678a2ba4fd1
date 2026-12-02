@@ -54,9 +54,16 @@ def read_active_route(db, run_id):
 
 
 def activate_opening(db, message):
-    fields(message, ('run_id', 'preview_id', 'map_id', 'map', 'start', 'targets', 'commands'))
+    fields(message, ('run_id', 'preview_id', 'map_id', 'map', 'start', 'targets', 'commands'),
+           ('split_first', 'policy'))
     run_id = identifier(message['run_id'], 'run_id')
     preview_id = identifier(message['preview_id'], 'preview_id')
+    split_first = message.get('split_first', False)
+    if type(split_first) is not bool:
+        raise BusinessError(400, 'invalid_fields', unexpected=['split_first'])
+    policy = message.get('policy', 'on_broadcast')
+    if policy not in ('on_broadcast', 'per_group'):
+        raise BusinessError(400, 'invalid_fields', unexpected=['policy'])
     layout = validate_passages(message['map'])
     route = RouteInput.parse({name: message[name] for name in ('map_id', 'start', 'targets')})
     commands = read_commands(message['commands'])
@@ -76,6 +83,13 @@ def activate_opening(db, message):
         else:
             db.execute('INSERT INTO active_routes VALUES (?, ?, ?, ?, 0, 1, ?)',
                        (run_id, opening, packed(layout.data()), packed(route.start.data()), packed(commands)))
+            if split_first:
+                from broadcast.passages import GROUPS, _install_split_opening, opening_passages
+                for grp, station, target in zip(GROUPS, route.start.data(), route.targets.data()):
+                    if station == target:
+                        raise BusinessError(409, 'split_first_ineligible', group=grp)
+                passages = opening_passages(layout, route.start, commands[0])
+                _install_split_opening(db, run_id, policy, passages, commands)
     return evidence
 
 

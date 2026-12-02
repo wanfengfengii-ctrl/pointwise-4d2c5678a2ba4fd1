@@ -7,11 +7,13 @@ from maps.revisions import initialize_map_schema, publish_revision, publish_revi
 from planning.changes import ChangeRequest, initialize_change_schema, read_change, submit_change
 from planning.previews import create_preview, initialize_preview_schema
 from planning.route import RouteInput
+from planning.split_changes import (initialize_split_change_schema, read_split_change,
+                                    submit_split_change, SplitChangeRequest)
 from review.archive import initialize_review_schema
 from review.readback import read_review
 from runs.admission import open_run
 from runs.lifecycle import close_run
-from runs.session import initialize_session_schema
+from runs.session import initialize_session_schema, read_session
 from venue import BusinessError, JSONHandler, LinkUnavailable, database, exchange, fields, identifier, url_path
 
 
@@ -39,6 +41,20 @@ class DeskClient:
     def change_receipt(self, request_id):
         return self.call('GET', url_path('internal', 'changes', request_id), missing='activation_not_found')
 
+    def submit_passage_closure(self, body):
+        return self.call('POST', '/internal/passage-closures', body)
+
+    def passage_closure_receipt(self, request_id):
+        return self.call('GET', url_path('internal', 'passage-closures', request_id),
+                         missing='closure_not_found')
+
+    def passage_view(self, run_id):
+        return self.call('GET', url_path('runs', run_id, 'passage'))
+
+    def first_passage(self, run_id):
+        return self.call('GET', url_path('internal', 'runs', run_id, 'first-passage'),
+                         missing='passage_not_found')
+
     def close_snapshot(self, run_id):
         return self.call('GET', url_path('internal', 'runs', run_id, 'close-snapshot'))
 
@@ -49,6 +65,7 @@ def initialize_dispatch(path):
         initialize_preview_schema(db)
         initialize_session_schema(db)
         initialize_change_schema(db)
+        initialize_split_change_schema(db)
         initialize_review_schema(db)
 
 
@@ -71,29 +88,55 @@ class DispatchHandler(JSONHandler):
                 case 'POST', ('previews',):
                     return 200, create_preview(db, RouteInput.parse(body)).data()
                 case 'POST', ('runs',):
-                    fields(body, ('run_id', 'preview_id'))
+                    fields(body, ('run_id', 'preview_id'), ('split_first', 'policy'))
+                    split_first = body.get('split_first', False)
+                    if type(split_first) is not bool:
+                        raise BusinessError(400, 'invalid_fields', unexpected=['split_first'])
+                    policy = body.get('policy', 'on_broadcast')
+                    if policy not in ('on_broadcast', 'per_group'):
+                        raise BusinessError(400, 'invalid_fields', unexpected=['policy'])
                     result = open_run(db, desk, identifier(body['run_id'], 'run_id'),
-                                      identifier(body['preview_id'], 'preview_id'))
+                                      identifier(body['preview_id'], 'preview_id'),
+                                      split_first=split_first, policy=policy)
                     return (202 if result['status'] == 'pending' else 200), result
                 case 'POST', ('changes',):
                     names = ('request_id', 'run_id', 'map_id')
                     fields(body, names)
                     request = ChangeRequest(*(identifier(body[name], name) for name in names))
-                    result = submit_change(db, desk, request)
+                    with database(self.server.db_path) as lookup:
+                        session = read_session(lookup, request.run_id)
+                    if session.split_first:
+                        result = submit_split_change(
+                            db, desk,
+                            SplitChangeRequest(request.request_id, request.run_id, request.map_id))
+                    else:
+                        result = submit_change(db, desk, request)
                     if result['status'] == 'pending':
                         return 202, result
                     if result['status'] == 'rejected':
                         return 422, result
                     return 200, result
                 case 'GET', ('changes', request_id):
-                    result = read_change(db, desk, identifier(request_id, 'request_id'))
+                    request_id = identifier(request_id, 'request_id')
+                    with database(self.server.db_path) as lookup:
+                        split_row = lookup.execute('SELECT 1 FROM split_changes WHERE request_id = ?',
+                                                   (request_id,)).fetchone()
+                    if split_row is not None:
+                        result = read_split_change(db, desk, request_id)
+                        if result['status'] == 'pending':
+                            return 202, result
+                        if result['status'] == 'rejected':
+                            return 422, result
+                        return 200, result
+                    result = read_change(db, desk, request_id)
                     return (202 if result['status'] == 'pending' else 200), result
                 case 'POST', ('runs', run_id, 'close'):
                     fields(body, ('request_id',), ('run_id',))
                     run_id = identifier(run_id, 'run_id')
                     if 'run_id' in body and body['run_id'] != run_id:
                         raise BusinessError(400, 'run_id_mismatch')
-                    return 200, close_run(db, desk, run_id, identifier(body['request_id'], 'request_id'))
+                    result = close_run(db, desk, run_id, identifier(body['request_id'], 'request_id'))
+                    return (202 if result.get('status') == 'pending' else 200), result
                 case 'GET', ('reviews', review_id):
                     return 200, read_review(db, identifier(review_id, 'review_id'))
                 case _:

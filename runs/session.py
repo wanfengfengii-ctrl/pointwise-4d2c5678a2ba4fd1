@@ -16,6 +16,8 @@ class Session:
     confirmed_map_id: str
     confirmed_generation: int
     review_id: str | None
+    split_first: bool = False
+    policy: str | None = None
 
 
 def initialize_session_schema(db):
@@ -36,6 +38,17 @@ def initialize_session_schema(db):
             run_id TEXT NOT NULL REFERENCES sessions(run_id)
         );
     ''')
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(sessions)')}
+    if 'split_first' not in columns:
+        db.execute("ALTER TABLE sessions ADD COLUMN split_first INTEGER NOT NULL DEFAULT 0")
+    if 'policy' not in columns:
+        db.execute('ALTER TABLE sessions ADD COLUMN policy TEXT')
+    db.execute('''CREATE TABLE IF NOT EXISTS split_changes (
+        request_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES sessions(run_id),
+        map_id TEXT NOT NULL REFERENCES map_revisions(map_id),
+        result TEXT
+    )''')
 
 
 def read_session(db, run_id):
@@ -45,19 +58,23 @@ def read_session(db, run_id):
     values = dict(row)
     for name in ('start', 'targets'):
         values[name] = GroupPositions.parse(json.loads(values[name]), name)
+    values['split_first'] = bool(values.get('split_first', 0))
     return Session(**values)
 
 
-def prepare_session(db, run_id, preview):
+def prepare_session(db, run_id, preview, *, split_first=False, policy=None):
     route = preview.plan.route
     db.execute('''INSERT INTO sessions (run_id, preview_id, initial_map_id, start, targets,
-                                       status, confirmed_map_id, confirmed_generation)
-                  VALUES (?, ?, ?, ?, ?, 'opening', ?, 0)
+                                       status, confirmed_map_id, confirmed_generation,
+                                       split_first, policy)
+                  VALUES (?, ?, ?, ?, ?, 'opening', ?, 0, ?, ?)
                   ON CONFLICT(run_id) DO NOTHING''',
                (run_id, preview.preview_id, route.map_id, packed(route.start.data()),
-                packed(route.targets.data()), route.map_id))
+                packed(route.targets.data()), route.map_id, 1 if split_first else 0, policy))
     session = read_session(db, run_id)
     if session.preview_id != preview.preview_id:
+        raise BusinessError(409, 'run_conflict', run_id=run_id)
+    if session.split_first != split_first:
         raise BusinessError(409, 'run_conflict', run_id=run_id)
     return session
 

@@ -18,6 +18,13 @@ def close_run(db, desk, run_id, request_id):
         snapshot = desk.close_snapshot(run_id)
     except LinkUnavailable as exc:
         raise BusinessError(503, 'desk_unavailable', run_id=run_id) from exc
+    first_passage = snapshot.get('first_passage')
+    if session.split_first and first_passage is not None:
+        groups = first_passage['groups']
+        unfinished = [grp for grp, item in groups.items()
+                      if item['status'] not in ('arrived', 'cancelled')]
+        if unfinished:
+            return {'run_id': run_id, 'status': 'pending'}
     with transaction(db):
         session = read_session(db, run_id)
         original = find_review_for_run(db, run_id)
