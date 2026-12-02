@@ -1,0 +1,25 @@
+[
+  {
+    "map_id": "morning",
+    "stations": ["S", "T", "U", "V", "A", "B"],
+    "command_order": ["青", "黄"],
+    "edges": [
+      {"source": "S", "command": "青", "destination": "U"},
+      {"source": "T", "command": "青", "destination": "V"},
+      {"source": "U", "command": "黄", "destination": "A"},
+      {"source": "V", "command": "黄", "destination": "B"}
+    ]
+  },
+  {
+    "map_id": "after-closure",
+    "stations": ["S", "T", "U", "V", "A", "B"],
+    "closed_passages": [["S", "U"], ["T", "V"]],
+    "command_order": ["白", "黄"],
+    "edges": [
+      {"source": "S", "command": "白", "destination": "A"},
+      {"source": "T", "command": "白", "destination": "B"},
+      {"source": "U", "command": "黄", "destination": "A"},
+      {"source": "V", "command": "黄", "destination": "B"}
+    ]
+  }
+]

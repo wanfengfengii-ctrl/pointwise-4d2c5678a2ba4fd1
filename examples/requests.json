@@ -1,0 +1,8 @@
+{
+  "preview": {"map_id": "morning", "start": ["S", "T"], "targets": ["A", "B"]},
+  "opening": {"run_id": "day", "preview_id": "由预演响应取得"},
+  "first_playback": {"run_id": "day", "request_id": "play-1", "credential": {"run_id": "day", "generation": 1, "sequence": 1, "command": "青"}},
+  "change": {"run_id": "day", "request_id": "change-1", "map_id": "after-closure"},
+  "second_playback": {"run_id": "day", "request_id": "play-2", "credential": {"run_id": "day", "generation": 2, "sequence": 2, "command": "黄"}},
+  "close": {"run_id": "day", "request_id": "close-1"}
+}
